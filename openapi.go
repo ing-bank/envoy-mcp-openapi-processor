@@ -100,15 +100,18 @@ func generateMCPToolsFromSpec(spec *openapi3.T, config *ToolRegistryConfig) *too
 	registry := newToolRegistry()
 
 	host := extractHostFromOpenAPISpec(spec)
+	templates := parseSpecPaths(spec)
+	literalPaths := literalPathsOf(templates)
 
-	for path, pathItem := range spec.Paths.Map() {
-		for method, apiOperation := range pathItem.Operations() {
-			if shouldSkipOperation(path, method, apiOperation) {
+	for path, template := range templates {
+		for method, apiOperation := range spec.Paths.Value(path).Operations() {
+			if shouldSkipOperation(template, method, apiOperation) {
 				continue
 			}
 
 			toolName := apiOperation.OperationID
-			mcpTool, toolConfig := generateMCPToolFromApiOperation(apiOperation, method, path, host, toolName)
+			mcpTool, toolConfig := generateMCPToolFromApiOperation(apiOperation, method, template, host, toolName)
+			toolConfig.Endpoint.LiteralPaths = literalPaths
 
 			if mcpTool.OutputSchema == nil || !config.StructuredOutput {
 				// StructuredOutput is disabled, remove output schema
@@ -126,14 +129,48 @@ func generateMCPToolsFromSpec(spec *openapi3.T, config *ToolRegistryConfig) *too
 	return registry
 }
 
-func shouldSkipOperation(path string, method string, apiOperation *openapi3.Operation) bool {
+// parseSpecPaths parses each path once, logging and dropping invalid ones.
+func parseSpecPaths(spec *openapi3.T) map[string]*parsedPathTemplate {
+	templates := make(map[string]*parsedPathTemplate)
+	for path := range spec.Paths.Map() {
+		template, err := parsePathTemplate(path)
+		if err != nil {
+			zap.L().Warn("Skipping path with invalid path template",
+				zap.Error(err), zap.String("path", path))
+			continue
+		}
+		templates[path] = template
+	}
+	return templates
+}
+
+// literalPathsOf returns the normalized concrete paths, which templated paths
+// must not expand to.
+func literalPathsOf(templates map[string]*parsedPathTemplate) map[string]struct{} {
+	literalPaths := make(map[string]struct{})
+	for path, template := range templates {
+		if !template.hasParameters() {
+			literalPaths[normalizePath(path)] = struct{}{}
+		}
+	}
+	return literalPaths
+}
+
+func shouldSkipOperation(path *parsedPathTemplate, method string, apiOperation *openapi3.Operation) bool {
 	if apiOperation == nil {
 		return true
 	}
 
 	if apiOperation.OperationID == "" {
 		zap.L().Warn("Skipping operation without operationId",
-			zap.String("method", method), zap.String("path", path))
+			zap.String("method", method), zap.Stringer("path", path))
+		return true
+	}
+
+	if name, ok := undeclaredPathParameter(path, apiOperation); ok {
+		zap.L().Warn("Skipping operation with undeclared path parameter",
+			zap.String("parameter", name), zap.String("method", method), zap.Stringer("path", path),
+			zap.String("operationId", apiOperation.OperationID))
 		return true
 	}
 
@@ -142,9 +179,18 @@ func shouldSkipOperation(path string, method string, apiOperation *openapi3.Oper
 	}
 
 	zap.L().Warn("Skipping operation with unsupported request body content-type",
-		zap.String("method", method), zap.String("path", path),
+		zap.String("method", method), zap.Stringer("path", path),
 		zap.String("operationId", apiOperation.OperationID))
 	return true
+}
+
+func undeclaredPathParameter(path *parsedPathTemplate, op *openapi3.Operation) (string, bool) {
+	for _, name := range path.parameterNames() {
+		if p := op.Parameters.GetByInAndName(openapi3.ParameterInPath, name); p == nil {
+			return name, true
+		}
+	}
+	return "", false
 }
 
 func hasSupportedRequestBody(op *openapi3.Operation) bool {
@@ -291,7 +337,7 @@ func openApiParameterToSchema(param *openapi3.Parameter) map[string]any {
 	return propSchema
 }
 
-func generateMCPToolFromApiOperation(apiOperation *openapi3.Operation, method, path, host, toolName string) (*mcp.Tool, *toolConfig) {
+func generateMCPToolFromApiOperation(apiOperation *openapi3.Operation, method string, path *parsedPathTemplate, host, toolName string) (*mcp.Tool, *toolConfig) {
 	inputSchemaProps := make(map[string]any)
 	requiredFields := []string{}
 	endpointParams := make(map[string]any)

@@ -3,7 +3,10 @@ package envoy_mcp_openapi_processor
 import (
 	"encoding/json"
 	"fmt"
+	"maps"
 	"net/url"
+	"slices"
+	"strconv"
 	"strings"
 
 	"github.com/getkin/kin-openapi/openapi3"
@@ -17,6 +20,7 @@ type paramError struct {
 
 type endpointRequest struct {
 	path         string
+	pathParams   map[string]string
 	queryParams  url.Values
 	extraHeaders map[string]string
 }
@@ -31,7 +35,7 @@ func newEndpointRequest(endpoint endpoint, arguments map[string]any) (*endpointR
 	}
 
 	r := &endpointRequest{
-		path:         endpoint.PathTemplate,
+		pathParams:   make(map[string]string),
 		queryParams:  url.Values{},
 		extraHeaders: extraHeaders,
 	}
@@ -57,7 +61,34 @@ func newEndpointRequest(endpoint endpoint, arguments map[string]any) (*endpointR
 		}
 	}
 
+	path, err := renderEndpointPath(endpoint, r.pathParams)
+	if err != nil {
+		return nil, err
+	}
+	r.path = path
+
 	return r, nil
+}
+
+// renderEndpointPath expands the template defined in path_template.go.
+// It encodes each value within its segment. It rejects dot segments and paths
+// that match a concrete path in the spec. OpenAPI gives concrete paths priority
+// over templated paths. The checks also treat %2F and %5C in the expanded path
+// as separators; they do not model general upstream URL normalization or
+// repeated decoding.
+func renderEndpointPath(e endpoint, values map[string]string) (string, *paramError) {
+	path, names, err := e.PathTemplate.expand(values)
+	if err != nil {
+		return "", &paramError{paramIn: openapi3.ParameterInPath, paramName: strings.Join(names, ", "), reason: err.Error()}
+	}
+	if e.PathTemplate.hasParameters() {
+		_, isLiteral := e.LiteralPaths[normalizePath(path)]
+		_, isDecodedLiteral := e.LiteralPaths[normalizePath(decodeSeparators(path))]
+		if isLiteral || isDecodedLiteral {
+			return "", &paramError{paramIn: openapi3.ParameterInPath, paramName: strings.Join(slices.Sorted(maps.Keys(values)), ", "), reason: "must not expand to a path of another operation"}
+		}
+	}
+	return path, nil
 }
 
 func (r *endpointRequest) fullPath() string {
@@ -68,9 +99,13 @@ func (r *endpointRequest) fullPath() string {
 }
 
 func jsonScalarToString(value any) (string, bool) {
-	switch value.(type) {
-	case string, float64, bool:
-		return fmt.Sprintf("%v", value), true
+	switch v := value.(type) {
+	case string:
+		return v, true
+	case float64:
+		return strconv.FormatFloat(v, 'f', -1, 64), true
+	case bool:
+		return strconv.FormatBool(v), true
 	default:
 		return "", false
 	}
@@ -111,8 +146,7 @@ func (r *endpointRequest) applyEndpointArgument(paramIn string, paramName string
 		if err != nil {
 			return err
 		}
-		placeholder := fmt.Sprintf("{%s}", paramName)
-		r.path = strings.ReplaceAll(r.path, placeholder, str)
+		r.pathParams[paramName] = str
 	case openapi3.ParameterInQuery:
 		values, err := queryParamValues(paramName, value)
 		if err != nil {

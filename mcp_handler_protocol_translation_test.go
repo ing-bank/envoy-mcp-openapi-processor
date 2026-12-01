@@ -432,7 +432,7 @@ func assertToolTranslation(t *testing.T, tool *mcp.Tool, toolConfig *toolConfig,
 
 	assert.Equal(t, expected.Host, toolConfig.Endpoint.Host)
 	assert.Equal(t, expected.Method, toolConfig.Endpoint.Method)
-	assert.Equal(t, expected.PathTemplate, toolConfig.Endpoint.PathTemplate)
+	assert.Equal(t, expected.PathTemplate, toolConfig.Endpoint.PathTemplate.String())
 
 	for paramName, paramExpectation := range expected.EndpointParameters {
 		endpointParam, ok := toolConfig.Endpoint.Parameters[paramName].(map[string]any)

@@ -74,11 +74,11 @@ func TestToolRegistry_String(t *testing.T) {
 
 	require.NoError(t, registry.Register(
 		&mcp.Tool{Name: "listUsers"},
-		&toolConfig{Endpoint: endpoint{Host: "api.example.com", Method: "get", PathTemplate: "/users"}},
+		&toolConfig{Endpoint: endpoint{Host: "api.example.com", Method: "get", PathTemplate: mustParsePathTemplate(t, "/users")}},
 	))
 	require.NoError(t, registry.Register(
 		&mcp.Tool{Name: "createUser"},
-		&toolConfig{Endpoint: endpoint{Host: "api.example.com", Method: "post", PathTemplate: "/users"}},
+		&toolConfig{Endpoint: endpoint{Host: "api.example.com", Method: "post", PathTemplate: mustParsePathTemplate(t, "/users")}},
 	))
 
 	result := registry.String()
@@ -137,7 +137,7 @@ func TestToolRegistry_Register_RejectsInvalidToolNames(t *testing.T) {
 
 			err := registry.Register(
 				&mcp.Tool{Name: tc.toolName},
-				&toolConfig{Endpoint: endpoint{Host: "api.example.com", Method: "get", PathTemplate: "/users"}},
+				&toolConfig{Endpoint: endpoint{Host: "api.example.com", Method: "get", PathTemplate: mustParsePathTemplate(t, "/users")}},
 			)
 
 			require.Error(t, err)
@@ -153,7 +153,7 @@ func TestToolRegistry_Register_KeepsToolsSortedByName(t *testing.T) {
 	for _, toolName := range []string{"t3", "t2", "t1"} {
 		require.NoError(t, registry.Register(
 			&mcp.Tool{Name: toolName},
-			&toolConfig{Endpoint: endpoint{Host: "api.example.com", Method: "get", PathTemplate: "/" + toolName}},
+			&toolConfig{Endpoint: endpoint{Host: "api.example.com", Method: "get", PathTemplate: mustParsePathTemplate(t, "/"+toolName)}},
 		))
 	}
 
@@ -163,7 +163,7 @@ func TestToolRegistry_Register_KeepsToolsSortedByName(t *testing.T) {
 func TestToolRegistry_Register_RejectsDuplicateToolNames(t *testing.T) {
 	registry := newToolRegistry()
 	tool := &mcp.Tool{Name: "t1"}
-	config := &toolConfig{Endpoint: endpoint{Host: "api.example.com", Method: "get", PathTemplate: "/users"}}
+	config := &toolConfig{Endpoint: endpoint{Host: "api.example.com", Method: "get", PathTemplate: mustParsePathTemplate(t, "/users")}}
 	require.NoError(t, registry.Register(tool, config))
 
 	err := registry.Register(tool, config)
@@ -178,7 +178,7 @@ func TestToolRegistry_Register_AllowsSpecCompliantToolNames(t *testing.T) {
 
 	err := registry.Register(
 		&mcp.Tool{Name: toolName},
-		&toolConfig{Endpoint: endpoint{Host: "api.example.com", Method: "get", PathTemplate: "/users"}},
+		&toolConfig{Endpoint: endpoint{Host: "api.example.com", Method: "get", PathTemplate: mustParsePathTemplate(t, "/users")}},
 	)
 
 	require.NoError(t, err)

@@ -126,6 +126,80 @@ case_tools_list() {
   pass "$name"
 }
 
+# Prism logs the request target it receives from Envoy. For example:
+#   [HTTP SERVER] get /user/a%20b ℹ  info      Request received
+upstream_requests() {
+  $COMPOSE logs --no-color prism 2>/dev/null | sed -n 's/.*\[HTTP SERVER\] [a-z]* \([^ ]*\) .*Request received.*/\1/p'
+}
+
+upstream_request_count() {
+  upstream_requests | wc -l | tr -d ' '
+}
+
+# upstream_requests_after N returns requests logged after the first N.
+# It waits up to 5 seconds for a request because docker compose logs can lag.
+upstream_requests_after() {
+  local n=$1 i
+  for i in $(seq 50); do
+    [ "$(upstream_request_count)" -gt "$n" ] && break
+    sleep 0.1
+  done
+  upstream_requests | tail -n +"$((n + 1))"
+}
+
+call_tool() {
+  local name=$1 tool=$2 param=$3 value=$4
+  post "$name" 200 "$(jq -nc --arg tool "$tool" --arg param "$param" --arg value "$value" \
+    '{jsonrpc: "2.0", id: 4, method: "tools/call", params: {name: $tool, arguments: {($param): $value}}}')" \
+    -H 'api_key: e2e'
+}
+
+case_path_parameter_encoding() {
+  local value expected name before received
+  while IFS=$'\t' read -r value expected; do
+    name="getUserByName path encoding: $value -> $expected"
+    before=$(upstream_request_count)
+    call_tool "$name" getUserByName username "$value" || continue
+    assert_jq "$name" '.id == 4 and .result.isError != true' || continue
+    received=$(upstream_requests_after "$before")
+    if [ "$received" != "$expected" ]; then
+      fail "$name: upstream received '${received//$'\n'/, }'"
+      continue
+    fi
+    pass "$name"
+  done <<'EOF_CASES'
+a/b	/user/a%2Fb
+x?y#z	/user/x%3Fy%23z
+%2e%2e%2f	/user/%252e%252e%252f
+café	/user/caf%C3%A9
+EOF_CASES
+}
+
+# The processor rejects values that could change the URL structure after
+# encoding. This includes dot segments behind an upstream that decodes %2F,
+# such as ../store/inventory. It also rejects values that reach a concrete
+# operation path, such as the POST-only /user/createWithList.
+case_rejected_path_parameters() {
+  local tool param value name
+  while IFS=$'\t' read -r tool param value; do
+    name="$tool rejects path parameter: '$value'"
+    call_tool "$name" "$tool" "$param" "$value" || continue
+    assert_jq "$name" ".id == 4 and .result.isError == true and (.result.content[0].text | startswith(\"Invalid argument \\\"$param\\\"\"))" || continue
+    pass "$name"
+  done <<'EOF_CASES'
+getPetById	petId	..
+getPetById	petId	findByStatus
+getPetById	petId	../store/inventory
+getUserByName	username	
+getUserByName	username	createWithList
+EOF_CASES
+
+  name="getUserByName rejects path parameter: NUL"
+  post "$name" 200 '{"jsonrpc":"2.0","id":4,"method":"tools/call","params":{"name":"getUserByName","arguments":{"username":"admin\u0000"}}}' -H 'api_key: e2e' || return 0
+  assert_jq "$name" '.id == 4 and .result.isError == true and (.result.content[0].text | contains("control characters"))' || return 0
+  pass "$name"
+}
+
 # notifications/initialized short-circuits with a plain HTTP 202.
 case_notification() {
   local name="notifications/initialized -> HTTP 202"
@@ -383,6 +457,8 @@ case_bodyless_request
 case_get_rejected
 case_delete_rejected
 case_tools_list
+case_path_parameter_encoding
+case_rejected_path_parameters
 case_notification
 case_empty_upstream_body
 case_rebinding_origin

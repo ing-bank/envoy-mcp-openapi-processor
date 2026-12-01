@@ -85,6 +85,48 @@ func TestGenerateMCPToolsFromSpec_SkipsInvalidOperationIDs(t *testing.T) {
 	assert.Equal(t, "listUsers", tool.Name)
 }
 
+func TestGenerateMCPToolsFromSpec_SkipsInvalidPathTemplate(t *testing.T) {
+	spec := &openapi3.T{
+		Paths: &openapi3.Paths{},
+	}
+	spec.Paths.Set("/users/%{id}%{id}/admin", &openapi3.PathItem{
+		Get: &openapi3.Operation{OperationID: "getSecrets"},
+	})
+	spec.Paths.Set("/users/a%20b", &openapi3.PathItem{
+		Get: &openapi3.Operation{OperationID: "getEscaped"},
+	})
+	spec.Paths.Set("/users/{id", &openapi3.PathItem{
+		Get: &openapi3.Operation{OperationID: "getUnclosed"},
+	})
+
+	registry := generateMCPToolsFromSpec(spec, &ToolRegistryConfig{StructuredOutput: true})
+
+	assert.Nil(t, registry.GetConfig("getSecrets"))
+	assert.NotNil(t, registry.GetConfig("getEscaped"))
+	assert.Nil(t, registry.GetConfig("getUnclosed"))
+}
+
+func TestGenerateMCPToolsFromSpec_SkipsUnsupportedPathItemParameters(t *testing.T) {
+	spec := &openapi3.T{
+		Paths: &openapi3.Paths{},
+	}
+	spec.Paths.Set("/orders/{orderId}", &openapi3.PathItem{
+		Parameters: openapi3.Parameters{{Value: openapi3.NewPathParameter("orderId")}},
+		Get:        &openapi3.Operation{OperationID: "getOrderWithPathItemParameter"},
+	})
+	spec.Paths.Set("/orders/{orderId}/items", &openapi3.PathItem{
+		Get: &openapi3.Operation{
+			OperationID: "getOrderItems",
+			Parameters:  openapi3.Parameters{{Value: openapi3.NewPathParameter("orderId")}},
+		},
+	})
+
+	registry := generateMCPToolsFromSpec(spec, &ToolRegistryConfig{StructuredOutput: true})
+
+	assert.Nil(t, registry.GetConfig("getOrderWithPathItemParameter"))
+	assert.NotNil(t, registry.GetConfig("getOrderItems"))
+}
+
 func TestNewToolRegistryFromOpenApiSpec_NoParameterToolHasClosedEmptyObjectInputSchema(t *testing.T) {
 	registry := mkToolRegistry(t, "testdata/minimal-users.openapi.yaml")
 

@@ -12,7 +12,8 @@ import (
 type endpoint struct {
 	Host         string
 	Method       string
-	PathTemplate string
+	PathTemplate *parsedPathTemplate
+	LiteralPaths map[string]struct{}
 	Parameters   map[string]any
 	ContentType  string
 }
