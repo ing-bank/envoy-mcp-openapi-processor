@@ -272,8 +272,8 @@ func TestCallToolResultDecodesAsSDKResult(t *testing.T) {
 	require.True(t, ok, "content should decode as text content")
 	assert.Equal(t, "body", text.Text)
 	assert.True(t, decoded.IsError)
-	// Decoded through any, so the count arrives as a float64.
-	assert.Equal(t, map[string]any{"count": float64(42)}, decoded.StructuredContent)
+	// The sdk decodes numbers in structured content as json.Number.
+	assert.Equal(t, map[string]any{"count": json.Number("42")}, decoded.StructuredContent)
 	assertServerInfoMeta(t, map[string]any{"_meta": map[string]any(decoded.GetMeta())}, "srv", "1.2.3")
 }
 
